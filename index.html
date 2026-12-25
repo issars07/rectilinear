@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Warehouse Location Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #e0f2fe; /* Tailwind's blue-100 */
+        }
+        .container {
+            max-width: 1000px;
+            margin: auto;
+            padding: 2rem;
+        }
+        .card {
+            @apply bg-white p-6 rounded-xl shadow-lg border border-gray-200;
+        }
+        canvas {
+            border: 1px solid #e5e7eb;
+            background-color: #ffffff;
+            cursor: crosshair;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 1 / 1;
+        }
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.7; }
+        }
+        .animate-pulse {
+          animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+    </style>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        red: { 600: '#dc2626' },
+                        blue: { 600: '#2563eb' },
+                        emerald: { 600: '#059669' },
+                        indigo: { 600: '#4f46e5' },
+                        yellow: { 100: '#fef3c7', 800: '#92400e', 500: '#f59e0b' }
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="container space-y-8">
+        <h1 class="text-3xl font-extrabold text-gray-900 text-center">
+            Warehouse Location Game
+        </h1>
+        <p class="text-center text-gray-600">
+            Find the **Warehouse Location** (blue) that minimizes the **Total Rectilinear Distance** to all **Customer Points** (red) in the positive (X, Y) quadrant.
+        </p>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <!-- Controls & Results Panel --><div class="lg:col-span-1 space-y-4">
+                
+                <!-- Settings --><div class="card space-y-3">
+                    <h2 class="text-xl font-bold text-gray-800 border-b pb-2">Game Setup</h2>
+                    <div class="flex items-center space-x-3">
+                        <label for="customerCount" class="font-medium text-sm"># of Customers (N):</label>
+                        <input type="number" id="customerCount" value="5" min="2" max="15" class="w-20 p-2 border border-gray-300 rounded-lg text-center" onchange="generateCustomers()">
+                    </div>
+                    <button onclick="generateCustomers()" class="w-full bg-indigo-600 text-white font-semibold py-2 rounded-lg hover:bg-indigo-700 transition duration-150 shadow-md">
+                        Generate New Customers
+                    </button>
+                    <button onclick="resetGame()" class="w-full bg-gray-500 text-white font-semibold py-2 rounded-lg hover:bg-gray-600 transition duration-150 shadow-md">
+                        Reset Game
+                    </button>
+                </div>
+
+                <!-- User's Choice Results --><div class="card space-y-3" id="userResultsCard">
+                    <h2 class="text-xl font-bold text-blue-600 border-b pb-2">Your Chosen Location (Warehouse)</h2>
+                    <p id="userLocation" class="font-medium text-gray-700">Location: (N/A)</p>
+                    <div id="userIndividualDistances" class="text-sm text-gray-500 max-h-40 overflow-y-auto"></div>
+                    <p class="flex justify-between font-extrabold text-lg pt-2 border-t border-gray-100">
+                        <span>Total Distance:</span>
+                        <span id="userTotalDistance" class="text-blue-600">0.00</span>
+                    </p>
+                    <button id="chooseButton" onclick="showUserResults()" class="w-full bg-blue-600 text-white font-semibold py-2 rounded-lg hover:bg-blue-700 transition duration-150 shadow-md" disabled>
+                        CHOOSE THIS LOCATION
+                    </button>
+                </div>
+
+                <!-- Optimal Results --><div class="card space-y-3" id="bestResultsCard" style="display: none;">
+                    <h2 class="text-xl font-bold text-emerald-600 border-b pb-2">Optimal Location Revealed</h2>
+                    <p id="bestLocation" class="font-medium text-gray-700">Location: (N/A)</p>
+                    <div id="bestIndividualDistances" class="text-sm text-gray-500 max-h-40 overflow-y-auto"></div>
+                    <p class="flex justify-between font-extrabold text-lg pt-2 border-t border-gray-100">
+                        <span>Lowest Total Distance:</span>
+                        <span id="bestTotalDistance" class="text-emerald-600">0.00</span>
+                    </p>
+                </div>
+
+                <button id="revealButton" onclick="revealBestLocation()" class="w-full bg-emerald-600 text-white font-semibold py-2 rounded-lg hover:bg-emerald-700 transition duration-150 shadow-md" style="display: none;">
+                    REVEAL BEST LOCATION
+                </button>
+            </div>
+
+            <!-- Canvas Grid Area --><div class="lg:col-span-2 card">
+                <canvas id="gameCanvas" width="600" height="600"></canvas>
+                
+                <!-- Success Message Pop-up --><div id="successMessage" class="mt-4 text-center p-3 rounded-xl font-extrabold text-2xl" style="display: none;">
+                    <!-- Content will be set by JavaScript --></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Core Constants and Variables ---
+        const CANVAS = document.getElementById('gameCanvas');
+        const CTX = CANVAS.getContext('2d');
+        const GRID_SIZE = 10; // Max coordinate value for X and Y in the grid display (0 to 10)
+        const OFFSET_UNIT = 1; // 1 unit margin on all sides for display
+        const DRAWING_GRID_SIZE = GRID_SIZE + 2 * OFFSET_UNIT; // 12 units (0 to 11)
+        let PIXEL_PER_UNIT = CANVAS.width / DRAWING_GRID_SIZE; 
+
+        // --- State Variables ---
+        let customers = []; // [{ x: number, y: number }]
+        let userStore = null; 
+        let bestStore = null; 
+        let isRevealed = false;
+
+        // --- Utility Functions ---
+
+        /** * Generates a random integer coordinate between 1 and 9 inclusive.
+         * This ensures customer points are not on any grid axis (0) or edge (10).
+         */
+        function randomCoordinate() {
+            // Generates 0, 1, ..., 8. Adding 1 shifts the range to 1, 2, ..., 9.
+            return Math.floor(Math.random() * (GRID_SIZE - 1)) + 1; 
+        }
+        
+        /**
+         * Calculates the median of a sorted array of numbers. 
+         */
+        function calculateMedian(arr) {
+            const n = arr.length;
+            if (n === 0) return 0;
+            
+            // Create a copy and sort the array
+            const sorted = [...arr].sort((a, b) => a - b);
+
+            if (n % 2 !== 0) {
+                // Odd number of elements: return the middle element
+                return sorted[Math.floor(n / 2)];
+            } else {
+                // Even number of elements: return the average of the two middle elements
+                const mid1 = sorted[n / 2 - 1];
+                const mid2 = sorted[n / 2];
+                return (mid1 + mid2) / 2;
+            }
+        }
+
+
+        /**
+         * Converts grid coordinates (x, y) to canvas pixels (px, py), 
+         * accounting for the OFFSET_UNIT margin.
+         */
+        function coordToPixel(x, y) {
+            const H = CANVAS.height;
+            const unit = PIXEL_PER_UNIT;
+            
+            // X: Add OFFSET_UNIT to shift from edge
+            const px = (x + OFFSET_UNIT) * unit;
+            
+            // Y: Add OFFSET_UNIT to shift from edge, then flip Y coordinate
+            const py = H - ((y + OFFSET_UNIT) * unit); 
+            
+            return { px, py };
+        }
+
+        /**
+         * Converts scaled canvas pixels (px, py) to rounded integer grid coordinates (x, y), 
+         * accounting for the OFFSET_UNIT margin and snapping to the nearest integer.
+         */
+        function pixelToCoord(px, py) {
+            const H = CANVAS.height;
+            const unit = PIXEL_PER_UNIT;
+            
+            // X: Remove margin offset and round to nearest integer unit
+            let x = Math.round((px / unit) - OFFSET_UNIT);
+            // Y: Flip, remove margin offset, and round to nearest integer unit
+            let y = Math.round(((H - py) / unit) - OFFSET_UNIT); 
+            
+            // Clamp coordinates to the grid bounds (0 to GRID_SIZE)
+            x = Math.max(0, Math.min(GRID_SIZE, x));
+            y = Math.max(0, Math.min(GRID_SIZE, y));
+            
+            return { x, y };
+        }
+
+        /** Calculates the rectilinear (Manhattan) distance. */
+        function rectilinearDistance(p1, p2) {
+            // Uses Math.abs for absolute difference in coordinates
+            return Math.abs(p1.x - p2.x) + Math.abs(p1.y - p2.y);
+        }
+
+        /** Calculates the total rectilinear distance from a store point to all customers. */
+        function calculateTotalDistance(storePoint) {
+            let totalDistance = 0;
+            const distances = [];
+            
+            customers.forEach((customer, index) => {
+                const dist = rectilinearDistance(storePoint, customer);
+                totalDistance += dist;
+                distances.push({ index, dist });
+            });
+            
+            return { totalDistance, distances };
+        }
+
+        /** Finds the optimal location using the true median coordinates principle. */
+        function findOptimalLocation() {
+            if (customers.length === 0) return { x: 0, y: 0 };
+
+            const xCoordinates = customers.map(c => c.x);
+            const yCoordinates = customers.map(c => c.y);
+
+            const medianX = calculateMedian(xCoordinates);
+            const medianY = calculateMedian(yCoordinates);
+            
+            return { x: medianX, y: medianY };
+        }
+
+
+        // --- Drawing Functions ---
+
+        /** Draws the 2D grid and axes for Quadrant I (0 to 10). */
+        function drawGrid() {
+            const W = CANVAS.width;
+            const H = CANVAS.height;
+
+            CTX.clearRect(0, 0, W, H);
+            
+            // Draw grid lines (0 to 10)
+            CTX.strokeStyle = '#e5e7eb'; // Light gray
+            CTX.lineWidth = 1;
+            
+            for (let i = 0; i <= GRID_SIZE; i++) {
+                // Get the pixel location for the coordinate i, factoring in the offset
+                const { px: p_x_scaled, py: p_y_scaled } = coordToPixel(i, i);
+                
+                // Vertical lines (X=i line)
+                CTX.beginPath();
+                CTX.moveTo(p_x_scaled, 0); 
+                CTX.lineTo(p_x_scaled, H);
+                CTX.stroke();
+                
+                // Horizontal lines (Y=i line)
+                CTX.beginPath();
+                CTX.moveTo(0, p_y_scaled);
+                CTX.lineTo(W, p_y_scaled);
+                CTX.stroke();
+            }
+
+            // Draw Axes (X=0 and Y=0) - Darker/Thicker
+            CTX.strokeStyle = '#9ca3af'; 
+            CTX.lineWidth = 2;
+            
+            // Get the pixel location of X=0 and Y=0
+            const { px: x0_px, py: y0_py } = coordToPixel(0, 0);
+
+            // X-axis (horizontal, Y=0 line)
+            CTX.beginPath();
+            CTX.moveTo(0, y0_py);
+            CTX.lineTo(W, y0_py);
+            CTX.stroke();
+
+            // Y-axis (vertical, X=0 line)
+            CTX.beginPath();
+            CTX.moveTo(x0_px, 0);
+            CTX.lineTo(x0_px, H);
+            CTX.stroke();
+
+            // Draw axis labels (0 to 10)
+            CTX.fillStyle = '#1f2937';
+            CTX.font = '10px Inter';
+            
+            for (let i = 0; i <= GRID_SIZE; i++) {
+                const { px, py } = coordToPixel(i, i);
+                
+                // X labels (along the Y=0 axis line)
+                CTX.textAlign = 'center';
+                CTX.fillText(i, px, y0_py + 15); // Adjusted Y position
+                
+                // Y labels (along the X=0 axis line)
+                CTX.textAlign = 'right';
+                CTX.fillText(i, x0_px - 5, py + 4); 
+            }
+
+            // Draw (0,0) origin label
+            CTX.font = 'bold 12px Inter';
+            CTX.textAlign = 'left';
+            CTX.fillText('(0,0)', x0_px + 5, y0_py + 15); 
+        }
+        
+        /** Draws all points (customers, user store, best store). */
+        function drawElements() {
+            // Draw all customers (Red Circle)
+            customers.forEach((customer, index) => {
+                const { px, py } = coordToPixel(customer.x, customer.y);
+                
+                // Draw point
+                CTX.fillStyle = '#dc2626'; // Red
+                CTX.beginPath();
+                CTX.arc(px, py, 6, 0, Math.PI * 2);
+                CTX.fill();
+
+                // Label
+                CTX.font = '12px Inter';
+                CTX.textAlign = 'center';
+                
+                // Stagger the labels vertically
+                const yOffset = (index % 2 !== 0) ? -25 : -10; 
+                
+                CTX.fillText(`S${index + 1} (${customer.x}, ${customer.y})`, px, py + yOffset);
+            });
+
+            // Draw User's Chosen Location (Blue Square/Dot)
+            if (userStore) {
+                const { px, py } = coordToPixel(userStore.x, userStore.y);
+                
+                // Draw point
+                CTX.fillStyle = '#2563eb'; // Blue
+                CTX.beginPath();
+                CTX.rect(px - 7, py - 7, 14, 14); // Draw a square
+                CTX.fill();
+
+                // Label
+                CTX.font = 'bold 14px Inter';
+                CTX.textAlign = 'center';
+                
+                let warehouseLabelYOffset = 25; // Default for Warehouse label
+                let bestLabelYOffset = -25;    // Default for Best label (if visible)
+
+                // Check for potential overlap with Best Location label if both are visible
+                if (bestStore && isRevealed) {
+                    // Check if X coordinates are close
+                    if (Math.abs(userStore.x - bestStore.x) < 1.0) { // Within 1 grid unit
+                        // Stagger the labels
+                        warehouseLabelYOffset = 35; // Warehouse higher
+                        bestLabelYOffset = -10;     // Best lower
+                    }
+                }
+                CTX.fillText(`WAREHOUSE (${userStore.x}, ${userStore.y})`, px, py + warehouseLabelYOffset);
+
+                // Draw connecting lines if results are shown
+                if (document.getElementById('userTotalDistance').textContent !== '0.00') {
+                    drawRectilinearPaths(userStore, customers, '#2563eb');
+                }
+            }
+
+            // Draw Best Location (Green Star/Diamond)
+            if (bestStore && isRevealed) {
+                const { px, py } = coordToPixel(bestStore.x, bestStore.y);
+
+                // Draw point
+                CTX.fillStyle = '#059669'; // Emerald/Green
+                CTX.beginPath();
+                // Draw a diamond shape
+                CTX.moveTo(px, py - 8);
+                CTX.lineTo(px + 8, py);
+                CTX.lineTo(px, py + 8);
+                CTX.lineTo(px - 8, py);
+                CTX.closePath();
+                CTX.fill();
+
+                // Label
+                CTX.font = 'bold 14px Inter';
+                CTX.textAlign = 'center';
+
+                let bestLabelYOffset = -25; // Default for Best label
+                if (userStore && Math.abs(userStore.x - bestStore.x) < 1.0) {
+                    bestLabelYOffset = -10; // If userStore is close, Best label goes lower
+                }
+
+                // Best coordinates can be floats, show with two decimal places
+                CTX.fillText(`BEST (${bestStore.x.toFixed(2)}, ${bestStore.y.toFixed(2)})`, px, py + bestLabelYOffset);
+
+                // Draw connecting lines
+                drawRectilinearPaths(bestStore, customers, '#059669');
+            }
+        }
+        
+        /** Draws the L-shaped rectilinear path from a store to all customers. */
+        function drawRectilinearPaths(store, customers, color) {
+            CTX.strokeStyle = color;
+            CTX.lineWidth = 1;
+            CTX.setLineDash([5, 3]); // Dashed line
+
+            customers.forEach(customer => {
+                const start = coordToPixel(store.x, store.y);
+                const corner = coordToPixel(customer.x, store.y); // Corner for L-shape
+                const end = coordToPixel(customer.x, customer.y);
+
+                CTX.beginPath();
+                CTX.moveTo(start.px, start.py);
+                CTX.lineTo(corner.px, corner.py); // Horizontal leg
+                CTX.lineTo(end.px, end.py);       // Vertical leg
+                CTX.stroke();
+            });
+
+            CTX.setLineDash([]); // Reset line dash
+        }
+
+        /** Main drawing loop */
+        function draw() {
+            drawGrid();
+            drawElements();
+        }
+
+
+        // --- Game Logic ---
+
+        /** Generates new random customer points and resets the game state. */
+        function generateCustomers() {
+            const count = parseInt(document.getElementById('customerCount').value);
+            if (isNaN(count) || count < 2 || count > 15) {
+                console.error('Error: Please enter a valid number of customers (2-15).');
+                return;
+            }
+            
+            customers = [];
+            for (let i = 0; i < count; i++) {
+                customers.push({ 
+                    x: randomCoordinate(), // Generates 1-9
+                    y: randomCoordinate() // Generates 1-9
+                });
+            }
+            bestStore = findOptimalLocation();
+            
+            resetGame(); 
+            draw();
+        }
+
+        /** Event handler for clicking on the canvas to set the user store location. */
+        function canvasClick(event) {
+            // Get click position relative to canvas
+            const rect = CANVAS.getBoundingClientRect();
+            let px = event.clientX - rect.left;
+            let py = event.clientY - rect.top;
+            
+            // Scale pixel coordinates from displayed size back to the internal 600x600 drawing size
+            const scaleX = CANVAS.width / rect.width;
+            const scaleY = CANVAS.height / rect.height;
+            px *= scaleX;
+            py *= scaleY;
+
+            // Convert scaled pixel to nearest integer grid coordinate (0-10)
+            userStore = pixelToCoord(px, py);
+            
+            // Update UI for chosen location
+            document.getElementById('userLocation').textContent = `Location: (${userStore.x}, ${userStore.y})`;
+            
+            // Enable the choose button
+            document.getElementById('chooseButton').disabled = false;
+            
+            // Clear prior results and success message
+            document.getElementById('userTotalDistance').textContent = '0.00';
+            document.getElementById('userIndividualDistances').innerHTML = '';
+            document.getElementById('successMessage').style.display = 'none';
+
+            // Hide reveal button until chosen location is processed
+            document.getElementById('revealButton').style.display = 'none';
+
+            draw(); // Redraw with the new user point
+        }
+
+        /** Shows results for the user's chosen location and reveals the best location button. */
+        function showUserResults() {
+            if (!userStore) return;
+
+            const { totalDistance, distances } = calculateTotalDistance(userStore);
+
+            // Update total distance display
+            document.getElementById('userTotalDistance').textContent = totalDistance.toFixed(2);
+
+            // Update individual distances
+            const listHtml = distances.map(d => `<p>S${d.index + 1}: ${d.dist.toFixed(2)} units</p>`).join('');
+            document.getElementById('userIndividualDistances').innerHTML = listHtml;
+            
+            // Reveal the best location button
+            document.getElementById('revealButton').style.display = 'block';
+
+            draw(); // Redraw to show connecting lines
+        }
+
+        /** Reveals the best location and its minimum total distance. */
+        function revealBestLocation() {
+            if (customers.length === 0 || !userStore) return;
+            isRevealed = true;
+
+            const { totalDistance: bestTotalDistance, distances: bestDistances } = calculateTotalDistance(bestStore);
+            const { totalDistance: userTotalDistance } = calculateTotalDistance(userStore);
+
+
+            // Update Best Results Card
+            document.getElementById('bestLocation').textContent = `Location: (${bestStore.x.toFixed(2)}, ${bestStore.y.toFixed(2)})`;
+            document.getElementById('bestTotalDistance').textContent = bestTotalDistance.toFixed(2);
+            
+            // Update individual distances
+            const listHtml = bestDistances.map(d => `<p>S${d.index + 1}: ${d.dist.toFixed(2)} units</p>`).join('');
+            document.getElementById('bestIndividualDistances').innerHTML = listHtml;
+
+            // Show and draw
+            document.getElementById('bestResultsCard').style.display = 'block';
+            document.getElementById('revealButton').disabled = true;
+
+            // --- New Logic: Check for Optimal Match and show message ---
+            const successMessageElement = document.getElementById('successMessage');
+            
+            // Use a small epsilon to safely compare floating point distances
+            const isOptimalMatch = Math.abs(userTotalDistance - bestTotalDistance) < 0.0001; 
+            
+            if (isOptimalMatch) {
+                // Bright yellow/orange styling for success
+                successMessageElement.className = 'mt-4 text-center p-3 rounded-xl font-extrabold text-2xl bg-yellow-100 text-yellow-800 border-2 border-yellow-500 animate-pulse';
+                successMessageElement.innerHTML = '✨ Nice job! You found the optimal Warehouse location!';
+                successMessageElement.style.display = 'block';
+            } else {
+                successMessageElement.style.display = 'none';
+            }
+            
+            draw();
+        }
+        
+        /** Resets the interactive state without changing customer locations. */
+        function resetGame() {
+            userStore = null;
+            isRevealed = false;
+            
+            // Reset UI elements
+            document.getElementById('userLocation').textContent = 'Location: (N/A)';
+            document.getElementById('userTotalDistance').textContent = '0.00';
+            document.getElementById('userIndividualDistances').innerHTML = '';
+            document.getElementById('chooseButton').disabled = true;
+
+            document.getElementById('bestLocation').textContent = 'Location: (N/A)';
+            document.getElementById('bestTotalDistance').textContent = '0.00';
+            document.getElementById('bestIndividualDistances').innerHTML = '';
+            document.getElementById('bestResultsCard').style.display = 'none';
+
+            // Reset and hide success message
+            document.getElementById('successMessage').style.display = 'none';
+
+            // Hide the reveal button
+            document.getElementById('revealButton').style.display = 'none';
+            document.getElementById('revealButton').disabled = false;
+            
+            draw();
+        }
+
+        // --- Initialization ---
+        
+        /** Sets up canvas dimensions and recalculates PIXEL_PER_UNIT for responsiveness. */
+        function resizeCanvas() {
+            // Set canvas dimensions explicitly to a square
+            CANVAS.width = 600; 
+            CANVAS.height = 600; 
+
+            // Recalculate PIXEL_PER_UNIT based on the new canvas width and the full drawing space (12 units)
+            PIXEL_PER_UNIT = CANVAS.width / DRAWING_GRID_SIZE; 
+            draw(); // Redraw on resize
+        }
+        
+        CANVAS.addEventListener('click', canvasClick);
+        window.addEventListener('resize', resizeCanvas);
+        
+        window.onload = () => {
+            resizeCanvas();
+            generateCustomers(); 
+        };
+
+    </script>
+</body>
+</html>
