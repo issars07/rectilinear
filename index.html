@@ -571,9 +571,6 @@
             document.getElementById('revealButton').style.display = 'block';
             document.getElementById('bestPlaceholderText').textContent = 'Ready! Click below to see the optimal location.';
 
-            // Blinking message right away if this location is optimal
-            updateSuccessMessage(totalDistance);
-
             draw(); // Redraw to show connecting lines
         }
 
@@ -598,7 +595,7 @@
             document.getElementById('bestPlaceholder').style.display = 'none';
             document.getElementById('bestContent').style.display = 'block';
 
-            // Keep the blinking message showing if the choice was optimal
+            // Show the blinking message only now, after the reveal, if the choice was optimal
             updateSuccessMessage(userTotalDistance);
             
             draw();
