@@ -33,6 +33,14 @@
         .animate-pulse {
           animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
         }
+        /* Blinking "Nice Work!!!" message */
+        @keyframes blink {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.1; }
+        }
+        .blink {
+          animation: blink 0.9s ease-in-out infinite;
+        }
     </style>
     <script>
         tailwind.config = {
@@ -78,32 +86,47 @@
                     </button>
                 </div>
 
-                <!-- User's Choice Results --><div class="card space-y-3" id="userResultsCard">
-                    <h2 class="text-xl font-bold text-blue-600 border-b pb-2">Your Chosen Location (Warehouse)</h2>
-                    <p id="userLocation" class="font-medium text-gray-700">Location: (N/A)</p>
-                    <div id="userIndividualDistances" class="text-sm text-gray-500 max-h-40 overflow-y-auto"></div>
-                    <p class="flex justify-between font-extrabold text-lg pt-2 border-t border-gray-100">
-                        <span>Total Distance:</span>
-                        <span id="userTotalDistance" class="text-blue-600">0.00</span>
-                    </p>
-                    <button id="chooseButton" onclick="showUserResults()" class="w-full bg-blue-600 text-white font-semibold py-2 rounded-lg hover:bg-blue-700 transition duration-150 shadow-md" disabled>
-                        CHOOSE THIS LOCATION
-                    </button>
-                </div>
+                <!-- Results: Your Choice and Optimal side by side.
+                     The Optimal panel is always there (with a placeholder), so revealing it
+                     doesn't change the page height or push the grid down. -->
+                <div class="grid grid-cols-2 lg:grid-cols-1 gap-4">
 
-                <!-- Optimal Results --><div class="card space-y-3" id="bestResultsCard" style="display: none;">
-                    <h2 class="text-xl font-bold text-emerald-600 border-b pb-2">Optimal Location Revealed</h2>
-                    <p id="bestLocation" class="font-medium text-gray-700">Location: (N/A)</p>
-                    <div id="bestIndividualDistances" class="text-sm text-gray-500 max-h-40 overflow-y-auto"></div>
-                    <p class="flex justify-between font-extrabold text-lg pt-2 border-t border-gray-100">
-                        <span>Lowest Total Distance:</span>
-                        <span id="bestTotalDistance" class="text-emerald-600">0.00</span>
-                    </p>
-                </div>
+                    <!-- User's Choice Results --><div class="card space-y-3" id="userResultsCard">
+                        <h2 class="text-xl font-bold text-blue-600 border-b pb-2">Your Chosen Location</h2>
+                        <p id="userLocation" class="font-medium text-gray-700">Location: (N/A)</p>
+                        <div id="userIndividualDistances" class="text-sm text-gray-500 max-h-40 overflow-y-auto"></div>
+                        <p class="flex justify-between font-extrabold text-lg pt-2 border-t border-gray-100">
+                            <span>Total Distance:</span>
+                            <span id="userTotalDistance" class="text-blue-600">0.00</span>
+                        </p>
+                        <button id="chooseButton" onclick="showUserResults()" class="w-full bg-blue-600 text-white font-semibold py-2 rounded-lg hover:bg-blue-700 transition duration-150 shadow-md" disabled>
+                            CHOOSE THIS LOCATION
+                        </button>
+                    </div>
 
-                <button id="revealButton" onclick="revealBestLocation()" class="w-full bg-emerald-600 text-white font-semibold py-2 rounded-lg hover:bg-emerald-700 transition duration-150 shadow-md" style="display: none;">
-                    REVEAL BEST LOCATION
-                </button>
+                    <!-- Optimal Results --><div class="card space-y-3" id="bestResultsCard">
+                        <h2 class="text-xl font-bold text-emerald-600 border-b pb-2">Optimal Location</h2>
+
+                        <!-- Before reveal -->
+                        <div id="bestPlaceholder" class="space-y-3">
+                            <p id="bestPlaceholderText" class="text-gray-500">Click the grid and choose a location first. Then you can reveal the optimal location here.</p>
+                            <button id="revealButton" onclick="revealBestLocation()" class="w-full bg-emerald-600 text-white font-semibold py-2 rounded-lg hover:bg-emerald-700 transition duration-150 shadow-md" style="display: none;">
+                                REVEAL BEST LOCATION
+                            </button>
+                        </div>
+
+                        <!-- After reveal -->
+                        <div id="bestContent" class="space-y-3" style="display: none;">
+                            <p id="bestLocation" class="font-medium text-gray-700">Location: (N/A)</p>
+                            <div id="bestIndividualDistances" class="text-sm text-gray-500 max-h-40 overflow-y-auto"></div>
+                            <p class="flex justify-between font-extrabold text-lg pt-2 border-t border-gray-100">
+                                <span>Lowest Total Distance:</span>
+                                <span id="bestTotalDistance" class="text-emerald-600">0.00</span>
+                            </p>
+                        </div>
+                    </div>
+
+                </div>
             </div>
 
             <!-- Canvas Grid Area --><div class="lg:col-span-2 card">
@@ -233,6 +256,72 @@
         }
 
 
+        // --- Label Placement (keeps text from overlapping) ---
+
+        // Boxes already taken on the canvas: axis numbers, points, and labels drawn so far
+        let placedBoxes = [];
+
+        function reserveBox(x, y, w, h) {
+            placedBoxes.push({ x, y, w, h });
+        }
+
+        function overlapArea(a, b) {
+            const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+            const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+            return (w > 0 && h > 0) ? w * h : 0;
+        }
+
+        /**
+         * Draws a label near a point at the first nearby spot where it doesn't
+         * overlap anything already drawn. Tries below, above, right, left and the
+         * diagonals, moving farther out if needed. If nothing is free, uses the
+         * spot with the least overlap. A light background keeps it readable.
+         */
+        function placeLabel(text, px, py, font, color) {
+            const W = CANVAS.width;
+            const H = CANVAS.height;
+            CTX.save();
+            CTX.font = font;
+            const fontSize = parseInt(font.match(/(\d+)px/)[1]);
+            const w = CTX.measureText(text).width + 8;
+            const h = fontSize + 6;
+
+            let best = null;
+            let bestScore = Infinity;
+            for (const gap of [12, 26, 42, 60, 80]) {
+                const vy = h / 2 + gap;
+                const hx = w / 2 + gap;
+                const offsets = [[0, vy], [0, -vy], [hx, 0], [-hx, 0],
+                                 [hx, vy], [-hx, vy], [hx, -vy], [-hx, -vy]];
+                for (const [dx, dy] of offsets) {
+                    const box = { x: px + dx - w / 2, y: py + dy - h / 2, w, h };
+                    // Must stay fully inside the canvas
+                    if (box.x < 0 || box.y < 0 || box.x + w > W || box.y + h > H) continue;
+                    let score = 0;
+                    for (const other of placedBoxes) score += overlapArea(box, other);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = box;
+                    }
+                    if (score === 0) break;
+                }
+                if (bestScore === 0) break;
+            }
+            if (!best) best = { x: px - w / 2, y: py + 12, w, h };
+
+            // Background, then text
+            CTX.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            CTX.fillRect(best.x, best.y, best.w, best.h);
+            CTX.fillStyle = color;
+            CTX.textAlign = 'center';
+            CTX.textBaseline = 'middle';
+            CTX.fillText(text, best.x + best.w / 2, best.y + best.h / 2 + 1);
+            CTX.restore();
+
+            reserveBox(best.x, best.y, best.w, best.h);
+        }
+
+
         // --- Drawing Functions ---
 
         /** Draws the 2D grid and axes for Quadrant I (0 to 10). */
@@ -241,6 +330,8 @@
             const H = CANVAS.height;
 
             CTX.clearRect(0, 0, W, H);
+            CTX.textBaseline = 'alphabetic';
+            placedBoxes = [];
             
             // Draw grid lines (0 to 10)
             CTX.strokeStyle = '#e5e7eb'; // Light gray
@@ -292,104 +383,76 @@
                 // X labels (along the Y=0 axis line)
                 CTX.textAlign = 'center';
                 CTX.fillText(i, px, y0_py + 15); // Adjusted Y position
+                reserveBox(px - 7, y0_py + 5, 14, 13);
                 
                 // Y labels (along the X=0 axis line)
                 CTX.textAlign = 'right';
                 CTX.fillText(i, x0_px - 5, py + 4); 
+                reserveBox(x0_px - 19, py - 6, 14, 13);
             }
 
             // Draw (0,0) origin label
             CTX.font = 'bold 12px Inter';
             CTX.textAlign = 'left';
             CTX.fillText('(0,0)', x0_px + 5, y0_py + 15); 
+            reserveBox(x0_px + 4, y0_py + 3, 34, 15);
         }
         
-        /** Draws all points (customers, user store, best store). */
+        /** Draws all points (customers, user store, best store) and their labels. */
         function drawElements() {
-            // Draw all customers (Red Circle)
-            customers.forEach((customer, index) => {
+            const showUserPaths = userStore && document.getElementById('userTotalDistance').textContent !== '0.00';
+            const showBest = bestStore && isRevealed;
+
+            // 1. Dashed paths first, so points and labels sit on top of them
+            if (showUserPaths) drawRectilinearPaths(userStore, customers, '#2563eb');
+            if (showBest) drawRectilinearPaths(bestStore, customers, '#059669');
+
+            // 2. Customer points (red circles)
+            customers.forEach(customer => {
                 const { px, py } = coordToPixel(customer.x, customer.y);
-                
-                // Draw point
                 CTX.fillStyle = '#dc2626'; // Red
                 CTX.beginPath();
                 CTX.arc(px, py, 6, 0, Math.PI * 2);
                 CTX.fill();
-
-                // Label
-                CTX.font = '12px Inter';
-                CTX.textAlign = 'center';
-                
-                // Stagger the labels vertically
-                const yOffset = (index % 2 !== 0) ? -25 : -10; 
-                
-                CTX.fillText(`S${index + 1} (${customer.x}, ${customer.y})`, px, py + yOffset);
+                reserveBox(px - 7, py - 7, 14, 14);
             });
 
-            // Draw User's Chosen Location (Blue Square/Dot)
+            // 3. User's chosen location (blue square)
             if (userStore) {
                 const { px, py } = coordToPixel(userStore.x, userStore.y);
-                
-                // Draw point
                 CTX.fillStyle = '#2563eb'; // Blue
-                CTX.beginPath();
-                CTX.rect(px - 7, py - 7, 14, 14); // Draw a square
-                CTX.fill();
-
-                // Label
-                CTX.font = 'bold 14px Inter';
-                CTX.textAlign = 'center';
-                
-                let warehouseLabelYOffset = 25; // Default for Warehouse label
-                let bestLabelYOffset = -25;    // Default for Best label (if visible)
-
-                // Check for potential overlap with Best Location label if both are visible
-                if (bestStore && isRevealed) {
-                    // Check if X coordinates are close
-                    if (Math.abs(userStore.x - bestStore.x) < 1.0) { // Within 1 grid unit
-                        // Stagger the labels
-                        warehouseLabelYOffset = 35; // Warehouse higher
-                        bestLabelYOffset = -10;     // Best lower
-                    }
-                }
-                CTX.fillText(`WAREHOUSE (${userStore.x}, ${userStore.y})`, px, py + warehouseLabelYOffset);
-
-                // Draw connecting lines if results are shown
-                if (document.getElementById('userTotalDistance').textContent !== '0.00') {
-                    drawRectilinearPaths(userStore, customers, '#2563eb');
-                }
+                CTX.fillRect(px - 7, py - 7, 14, 14);
+                reserveBox(px - 8, py - 8, 16, 16);
             }
 
-            // Draw Best Location (Green Star/Diamond)
-            if (bestStore && isRevealed) {
+            // 4. Best location (green diamond)
+            if (showBest) {
                 const { px, py } = coordToPixel(bestStore.x, bestStore.y);
-
-                // Draw point
                 CTX.fillStyle = '#059669'; // Emerald/Green
                 CTX.beginPath();
-                // Draw a diamond shape
                 CTX.moveTo(px, py - 8);
                 CTX.lineTo(px + 8, py);
                 CTX.lineTo(px, py + 8);
                 CTX.lineTo(px - 8, py);
                 CTX.closePath();
                 CTX.fill();
-
-                // Label
-                CTX.font = 'bold 14px Inter';
-                CTX.textAlign = 'center';
-
-                let bestLabelYOffset = -25; // Default for Best label
-                if (userStore && Math.abs(userStore.x - bestStore.x) < 1.0) {
-                    bestLabelYOffset = -10; // If userStore is close, Best label goes lower
-                }
-
-                // Best coordinates can be floats, show with two decimal places
-                CTX.fillText(`BEST (${bestStore.x.toFixed(2)}, ${bestStore.y.toFixed(2)})`, px, py + bestLabelYOffset);
-
-                // Draw connecting lines
-                drawRectilinearPaths(bestStore, customers, '#059669');
+                reserveBox(px - 9, py - 9, 18, 18);
             }
+
+            // 5. Labels, most important first, each placed where it won't overlap
+            if (userStore) {
+                const { px, py } = coordToPixel(userStore.x, userStore.y);
+                placeLabel(`WAREHOUSE (${userStore.x}, ${userStore.y})`, px, py, 'bold 14px Inter', '#2563eb');
+            }
+            if (showBest) {
+                const { px, py } = coordToPixel(bestStore.x, bestStore.y);
+                // Best coordinates can be decimals, show with two decimal places
+                placeLabel(`BEST (${bestStore.x.toFixed(2)}, ${bestStore.y.toFixed(2)})`, px, py, 'bold 14px Inter', '#059669');
+            }
+            customers.forEach((customer, index) => {
+                const { px, py } = coordToPixel(customer.x, customer.y);
+                placeLabel(`S${index + 1} (${customer.x}, ${customer.y})`, px, py, '12px Inter', '#dc2626');
+            });
         }
         
         /** Draws the L-shaped rectilinear path from a store to all customers. */
@@ -472,8 +535,23 @@
 
             // Hide reveal button until chosen location is processed
             document.getElementById('revealButton').style.display = 'none';
+            document.getElementById('bestPlaceholderText').textContent = 'Now click CHOOSE THIS LOCATION. Then you can reveal the optimal location here.';
 
             draw(); // Redraw with the new user point
+        }
+
+        /** Shows or hides the blinking "Nice Work!!!" message. */
+        function updateSuccessMessage(userTotal) {
+            const el = document.getElementById('successMessage');
+            const { totalDistance: bestTotal } = calculateTotalDistance(bestStore);
+            // Any location with the lowest total distance counts as optimal
+            if (Math.abs(userTotal - bestTotal) < 0.0001) {
+                el.className = 'mt-4 text-center p-3 rounded-xl font-extrabold text-2xl bg-yellow-100 text-yellow-800 border-2 border-yellow-500 blink';
+                el.innerHTML = '🎉 Nice Work!!! You found the optimal Warehouse location!';
+                el.style.display = 'block';
+            } else {
+                el.style.display = 'none';
+            }
         }
 
         /** Shows results for the user's chosen location and reveals the best location button. */
@@ -491,6 +569,10 @@
             
             // Reveal the best location button
             document.getElementById('revealButton').style.display = 'block';
+            document.getElementById('bestPlaceholderText').textContent = 'Ready! Click below to see the optimal location.';
+
+            // Blinking message right away if this location is optimal
+            updateSuccessMessage(totalDistance);
 
             draw(); // Redraw to show connecting lines
         }
@@ -513,23 +595,11 @@
             document.getElementById('bestIndividualDistances').innerHTML = listHtml;
 
             // Show and draw
-            document.getElementById('bestResultsCard').style.display = 'block';
-            document.getElementById('revealButton').disabled = true;
+            document.getElementById('bestPlaceholder').style.display = 'none';
+            document.getElementById('bestContent').style.display = 'block';
 
-            // --- New Logic: Check for Optimal Match and show message ---
-            const successMessageElement = document.getElementById('successMessage');
-            
-            // Use a small epsilon to safely compare floating point distances
-            const isOptimalMatch = Math.abs(userTotalDistance - bestTotalDistance) < 0.0001; 
-            
-            if (isOptimalMatch) {
-                // Bright yellow/orange styling for success
-                successMessageElement.className = 'mt-4 text-center p-3 rounded-xl font-extrabold text-2xl bg-yellow-100 text-yellow-800 border-2 border-yellow-500 animate-pulse';
-                successMessageElement.innerHTML = '✨ Nice job! You found the optimal Warehouse location!';
-                successMessageElement.style.display = 'block';
-            } else {
-                successMessageElement.style.display = 'none';
-            }
+            // Keep the blinking message showing if the choice was optimal
+            updateSuccessMessage(userTotalDistance);
             
             draw();
         }
@@ -548,14 +618,15 @@
             document.getElementById('bestLocation').textContent = 'Location: (N/A)';
             document.getElementById('bestTotalDistance').textContent = '0.00';
             document.getElementById('bestIndividualDistances').innerHTML = '';
-            document.getElementById('bestResultsCard').style.display = 'none';
+            document.getElementById('bestContent').style.display = 'none';
+            document.getElementById('bestPlaceholder').style.display = 'block';
+            document.getElementById('bestPlaceholderText').textContent = 'Click the grid and choose a location first. Then you can reveal the optimal location here.';
 
             // Reset and hide success message
             document.getElementById('successMessage').style.display = 'none';
 
             // Hide the reveal button
             document.getElementById('revealButton').style.display = 'none';
-            document.getElementById('revealButton').disabled = false;
             
             draw();
         }
